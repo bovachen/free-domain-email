@@ -116,7 +116,7 @@ export interface ClassifyInput {
 	auth: AuthResults | null;
 }
 
-const MODEL = "@cf/qwen/qwen3-30b-a3b-fp8";
+const MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
 const MAX_BODY_CHARS = 4000;
 const TIMEOUT_MS = 10_000;
 
@@ -146,9 +146,7 @@ function buildUserMessage(input: ClassifyInput): string {
 		`正文中的链接域名：${input.linkHosts.length > 0 ? input.linkHosts.join(", ") : "无"}`,
 	].filter((line) => line !== null);
 	const body = input.text.slice(0, MAX_BODY_CHARS) || "(空)";
-	// Qwen3 thinks before answering unless told not to; a one-line label
-	// does not need it and the inbound handler should not wait for it.
-	return `${meta.join("\n")}\n\n正文：\n${body}\n\n/no_think`;
+	return `${meta.join("\n")}\n\n正文：\n${body}`;
 }
 
 /** Pull the label and reason out of the model's reply. */

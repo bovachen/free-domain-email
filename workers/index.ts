@@ -37,9 +37,10 @@ import {
 	teardownDomain,
 } from "./lib/domain-setup";
 import { purgeDomainData, purgeMailbox } from "./lib/purge";
+import { extractAddresses, resolveInboundRecipients } from "./lib/inbound-recipients";
 import { RELAY_ENVELOPE_TO_HEADER, RELAY_INBOUND_PATH, relayAuthorized } from "./lib/relay";
 import { listedAttachments } from "../shared/attachments";
-import { burnNotice, classifyRetention, isBurnable, type Retention } from "../shared/burn";
+import { burnDeadline, burnNotice, classifyRetention, isBurnable, type Retention } from "../shared/burn";
 import {
 	addKeepEntries,
 	addKeepEntry,
@@ -967,26 +968,16 @@ async function receiveEmail(event: { to?: string; raw: ReadableStream; rawSize: 
 	const rawEmail = await streamToArrayBuffer(event.raw, event.rawSize);
 	const parsedEmail = await new PostalMime().parse(rawEmail);
 
-	if (!parsedEmail.to?.length || !parsedEmail.to[0].address) throw new Error("received email with empty to");
-
 	const allowedAddresses = ((env.EMAIL_ADDRESSES ?? []) as string[]).map((a) => a.toLowerCase());
-	const allRecipients = parsedEmail.to.map((t) => t.address?.toLowerCase()).filter(Boolean) as string[];
-	const ccRecipients = (parsedEmail.cc || []).map((e) => e.address?.toLowerCase()).filter(Boolean) as string[];
-	const bccRecipients = (parsedEmail.bcc || []).map((e) => e.address?.toLowerCase()).filter(Boolean) as string[];
+	const ccRecipients = extractAddresses(parsedEmail.cc);
+	const bccRecipients = extractAddresses(parsedEmail.bcc);
 
 	const domains = await configuredDomains(env);
-	const domainRecipients = allRecipients.filter((addr) => {
-		const domain = addr.split("@")[1];
-		return domain && domains.includes(domain);
-	});
 	// The envelope recipient is where Email Routing actually delivered the
-	// message. Auto-forwarded mail (e.g. from Gmail or Outlook) keeps the
-	// original To header, so only the envelope names our mailbox.
-	const envelopeTo = event.to?.toLowerCase();
-	const candidates = [
-		...(envelopeTo ? [envelopeTo] : []),
-		...(domainRecipients.length > 0 ? domainRecipients : allRecipients).filter((a) => a !== envelopeTo),
-	];
+	// message. BCC mail (empty / "Undisclosed recipients:;" To header) and
+	// auto-forwarded mail keep no matching To header, so fall back to event.to.
+	const { allRecipients, candidates } = resolveInboundRecipients(parsedEmail.to, event.to, domains);
+	if (candidates.length === 0) throw new Error("received email with empty to");
 
 	let mailboxId: string | undefined;
 	if (allowedAddresses.length > 0) {
@@ -1095,11 +1086,12 @@ async function receiveEmail(event: { to?: string; raw: ReadableStream; rawSize: 
 		});
 	}
 
+	const receivedAt = Date.now();
 	await stub.createEmail(inboundFolder, {
 		id: messageId, subject: parsedEmail.subject || "",
-		sender: senderAddress, recipient: allRecipients.join(", "),
+		sender: senderAddress, recipient: allRecipients.length > 0 ? allRecipients.join(", ") : mailboxId,
 		cc: ccRecipients.join(", ") || null, bcc: bccRecipients.join(", ") || null,
-		date: new Date().toISOString(), // uses receive time, not the email's Date header
+		date: new Date(receivedAt).toISOString(), // uses receive time, not the email's Date header
 		body,
 		in_reply_to: inReplyTo, email_references: emailReferences.length > 0 ? JSON.stringify(emailReferences) : null,
 		thread_id: threadId, message_id: originalMessageId, raw_headers: JSON.stringify(storedHeaders),
@@ -1128,7 +1120,7 @@ async function receiveEmail(event: { to?: string; raw: ReadableStream; rawSize: 
 		subject,
 		body: plainBody,
 		attachmentCount: fileCount,
-		burnNotice: burnSettings && isBurnable(retention) ? burnNotice(retention, burnSettings) : undefined,
+		burnAt: burnSettings && isBurnable(retention) ? burnDeadline(retention, burnSettings, receivedAt) : undefined,
 	})
 		// Burning removes the notification, so the email remembers which one it is.
 		.then((telegramMessage) => (telegramMessage ? stub.setTelegramMessage(messageId, telegramMessage) : undefined))

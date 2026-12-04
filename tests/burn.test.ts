@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	burnDeadline,
 	burnNotice,
 	classifyRetention,
 	DEFAULT_BURN_TIMES,
+	formatBurnAt,
 	formatTimeLeft,
 	isAutomatedMail,
 	isBulkMail,
@@ -64,4 +66,12 @@ test("notices and countdowns read naturally", () => {
 	assert.equal(formatTimeLeft(45), "45 分钟");
 	assert.equal(formatTimeLeft(60 * 23 + 5), "23 小时 5 分钟");
 	assert.equal(formatTimeLeft(120), "2 小时");
+});
+
+test("burnDeadline and formatBurnAt format exact Asia/Shanghai date and time", () => {
+	const received = Date.parse("2026-11-27T06:58:00.000Z"); // 2026-11-27 14:58 CST
+	assert.equal(formatBurnAt(burnDeadline("burn", DEFAULT_BURN_TIMES, received)), "11 月 28 日 14:58");
+	assert.equal(formatBurnAt(burnDeadline("code", DEFAULT_BURN_TIMES, received)), "11 月 27 日 15:58");
+	// Midnight boundary in Asia/Shanghai (2026-11-27T16:05Z -> 2026-11-28 00:05)
+	assert.equal(formatBurnAt("2026-11-27T16:05:00.000Z"), "11 月 28 日 00:05");
 });

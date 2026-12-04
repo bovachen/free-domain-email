@@ -2,6 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { formatBurnAt } from "../../shared/burn";
 import { isFreemailDomain, senderDomain } from "../../shared/sender";
 import { canUseMiniApp, miniAppUrl } from "./telegram-miniapp";
 
@@ -323,7 +324,7 @@ export function buildNotificationKeyboard(
 	if (canUseMiniApp(settings)) {
 		openRow.push({ text: "📖 查看全文", web_app: { url: miniAppUrl(settings.inboxBaseUrl, ref.mailboxId, ref.emailId) } });
 	}
-	openRow.push({ text: "打开 Inbox 回复", url: openUrl });
+	openRow.push({ text: "网页控制台", url: openUrl });
 	rows.push(openRow);
 
 	if (!isTelegramInteractive(settings)) {
@@ -394,8 +395,8 @@ export async function notifyNewEmail(
 		subject: string;
 		body: string;
 		attachmentCount: number;
-		/** Set when the email will burn, e.g. "读后 24 小时焚毁". */
-		burnNotice?: string;
+		/** ISO timestamp (or Date) when the email will burn. */
+		burnAt?: string | Date;
 	},
 ): Promise<string | null> {
 	const settings = await getTelegramSettings(bucket);
@@ -417,12 +418,8 @@ export async function notifyNewEmail(
 	if (snippet) {
 		lines.push("", escapeHtml(snippet));
 	}
-	if (params.burnNotice) {
-		const keepHint = isTelegramInteractive(settings) ? "，点「📌 保留」可留下" : "，加星标可留下";
-		lines.push("", `<i>🔥 ${escapeHtml(params.burnNotice)}${keepHint}。</i>`);
-	}
-	if (isTelegramInteractive(settings)) {
-		lines.push("", "<i>直接回复这条消息即可发送邮件回复。</i>");
+	if (params.burnAt) {
+		lines.push("", `🔥 此邮件将在 ${escapeHtml(formatBurnAt(params.burnAt))} 后焚毁 🔥`);
 	}
 
 	const ref: TelegramMessageRef = {
@@ -438,7 +435,7 @@ export async function notifyNewEmail(
 		text: lines.join("\n"),
 		parse_mode: "HTML",
 		disable_web_page_preview: true,
-		reply_markup: buildNotificationKeyboard(settings, ref, { ...NEW_EMAIL_STATUS, burn: Boolean(params.burnNotice) }),
+		reply_markup: buildNotificationKeyboard(settings, ref, { ...NEW_EMAIL_STATUS, burn: Boolean(params.burnAt) }),
 	})) as { message_id?: number };
 
 	if (sent?.message_id == null) return null;

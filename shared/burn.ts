@@ -102,3 +102,26 @@ export function burnNotice(kind: BurnKind, times: BurnTimes): string {
 	const minutes = kind === "code" ? times.codeMinutes : times.burnHours * 60;
 	return `收到 ${formatMinutes(minutes)}后焚毁`;
 }
+
+/** Exact burn deadline for a newly arrived email. */
+export function burnDeadline(kind: BurnKind, times: BurnTimes, now = Date.now()): Date {
+	const ms = kind === "code" ? times.codeMinutes * 60_000 : times.burnHours * 3_600_000;
+	return new Date(now + ms);
+}
+
+/** Formats a burn deadline as "11 月 28 日 14:58" in the given timezone (defaults to Asia/Shanghai). */
+export function formatBurnAt(at: Date | string | number, timeZone = "Asia/Shanghai"): string {
+	const d = at instanceof Date ? at : new Date(at);
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		month: "numeric",
+		day: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+	}).formatToParts(d);
+	const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+	const hour = get("hour").padStart(2, "0");
+	const minute = get("minute").padStart(2, "0");
+	return `${get("month")} 月 ${get("day")} 日 ${hour}:${minute}`;
+}

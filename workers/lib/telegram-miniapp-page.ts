@@ -112,7 +112,7 @@ function jsString(value: string): string {
 
 const FRAME_CSS = `
 * { box-sizing: border-box; }
-html { background: #ffffff; color-scheme: light; overflow-y: hidden; }
+html { background: #ffffff; color-scheme: light; overflow-y: hidden; height: auto !important; min-height: 0 !important; max-height: none !important; }
 body {
 	margin: 0;
 	padding: 12px 14px;
@@ -135,34 +135,71 @@ pre { background: #f3f4f6; padding: 12px; border-radius: 6px; overflow-x: auto; 
 
 // Runs inside the sandboxed frame. Newsletters are often laid out 600px+
 // wide; zooming the body to the frame's width shows them whole on a phone.
-// The height comes from a ResizeObserver rather than requestAnimationFrame,
-// which browsers throttle in cross-origin frames. Link taps go to the page,
-// which opens them with Telegram's openLink.
+// Commercial emails also often ship `html, body { height: 100% !important }`,
+// which would pin `documentElement` to the iframe's initial 160px viewport
+// height and clip the body; inline `!important` height overrides beat any
+// email stylesheet or merged `<body style>`. The height comes from a
+// ResizeObserver rather than requestAnimationFrame, which browsers throttle in
+// cross-origin frames. Link taps go to the page, which opens them with
+// Telegram's openLink.
 const FRAME_SCRIPT = `
 (function () {
 	var lastWidth = -1;
+	var lastHeight = -1;
+	var zoom = 1;
+	function unlockHeight() {
+		var root = document.documentElement, body = document.body;
+		if (root) {
+			root.style.setProperty("height", "auto", "important");
+			root.style.setProperty("min-height", "0", "important");
+			root.style.setProperty("max-height", "none", "important");
+		}
+		if (body) {
+			body.style.setProperty("height", "auto", "important");
+			body.style.setProperty("min-height", "0", "important");
+			body.style.setProperty("max-height", "none", "important");
+		}
+	}
 	function report() {
-		parent.postMessage({ mailFrame: "height", height: document.documentElement.getBoundingClientRect().height }, "*");
+		var root = document.documentElement, body = document.body;
+		if (!root || !body || !root.clientWidth) return;
+		unlockHeight();
+		var height = Math.ceil(Math.max(root.getBoundingClientRect().height, body.scrollHeight * zoom));
+		if (height === lastHeight) return;
+		lastHeight = height;
+		parent.postMessage({ mailFrame: "height", height: height }, "*");
 	}
 	function fit() {
 		var root = document.documentElement, body = document.body;
-		if (!body) return;
+		if (!root || !body || !root.clientWidth) return;
+		unlockHeight();
 		lastWidth = root.clientWidth;
 		body.style.zoom = "";
-		var scale = root.clientWidth / root.scrollWidth;
-		if (scale < 0.99) body.style.zoom = String(scale);
+		zoom = 1;
+		var contentWidth = Math.max(root.scrollWidth, body.scrollWidth);
+		var scale = contentWidth > 0 ? root.clientWidth / contentWidth : 1;
+		if (scale < 0.99) {
+			zoom = scale;
+			body.style.zoom = String(scale);
+		}
 		report();
+	}
+	function onResize() {
+		if (document.documentElement.clientWidth !== lastWidth) fit();
+		else report();
 	}
 	document.addEventListener("DOMContentLoaded", function () {
 		fit();
-		if (window.ResizeObserver) new ResizeObserver(report).observe(document.documentElement);
+		if (window.ResizeObserver) {
+			var ro = new ResizeObserver(onResize);
+			ro.observe(document.documentElement);
+			if (document.body) ro.observe(document.body);
+		}
 	});
 	window.addEventListener("load", fit);
 	document.addEventListener("load", fit, true);
 	document.addEventListener("error", fit, true);
-	window.addEventListener("resize", function () {
-		if (document.documentElement.clientWidth !== lastWidth) fit();
-	});
+	window.addEventListener("resize", onResize);
 	document.addEventListener("click", function (event) {
 		var link = event.target instanceof Element ? event.target.closest("a[href]") : null;
 		if (!link) return;
